@@ -110,6 +110,16 @@ pub type WorkspaceId = i32;
 /// > its a type because it might change at some point
 pub type MonitorId = i128;
 
+/// An address referencing a workspace
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Display, PartialOrd, Ord)]
+pub enum WorkspaceAddress {
+    /// A regular workspace addressed by its ID
+    Regular(WorkspaceId),
+    /// A special workspace addressed by its name
+    #[display("special:{}", _0)]
+    Special(String),
+}
+
 #[inline]
 fn ser_spec_opt(opt: &Option<String>) -> String {
     match opt {

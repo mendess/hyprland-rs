@@ -255,7 +255,7 @@ pub struct WindowMoveEvent {
     /// Window address
     pub window_address: Address,
     /// the workspace id
-    pub workspace_id: WorkspaceId,
+    pub workspace_id: WorkspaceAddress,
     /// The workspace name
     pub workspace_name: WorkspaceType,
 }
@@ -266,7 +266,7 @@ pub struct WindowOpenEvent {
     /// Window address
     pub window_address: Address,
     /// The workspace name
-    pub workspace_name: String,
+    pub workspace_name: WorkspaceAddress,
     /// Window class
     pub window_class: String,
     /// Window title
@@ -418,7 +418,7 @@ pub struct WorkspaceEventData {
     /// The workspace name
     pub name: WorkspaceType,
     /// The window id
-    pub id: WorkspaceId,
+    pub id: WorkspaceAddress,
 }
 
 /// This struct holds workspace event data
@@ -428,7 +428,7 @@ pub struct NonSpecialWorkspaceEventData {
     /// The workspace name
     pub name: String,
     /// The window id
-    pub id: WorkspaceId,
+    pub id: WorkspaceAddress,
 }
 
 /// This struct holds workspace moved event data
@@ -437,7 +437,7 @@ pub struct WorkspaceMovedEventData {
     /// The workspace name
     pub name: WorkspaceType,
     /// The window id
-    pub id: WorkspaceId,
+    pub id: WorkspaceAddress,
     /// The monitor name
     pub monitor: String,
 }
@@ -459,7 +459,7 @@ pub struct MonitorEventData {
     /// The monitor name
     pub monitor_name: String,
     /// The workspace name
-    pub workspace_name: Option<WorkspaceType>,
+    pub workspace_name: Option<WorkspaceAddress>,
 }
 
 /// This struct holds changed special event data
@@ -468,7 +468,7 @@ pub struct ChangedSpecialEventData {
     /// The monitor name
     pub monitor_name: String,
     /// The workspace name
-    pub workspace_name: String,
+    pub workspace_name: WorkspaceAddress,
 }
 
 /// This struct holds monitor event data
@@ -798,6 +798,18 @@ macro_rules! get {
     };
 }
 
+fn parse_workspace_address(name: &str, event: &'static str) -> crate::Result<WorkspaceAddress> {
+    Ok(if let Some(name) = name.strip_prefix("special:") {
+        WorkspaceAddress::Special(name.to_owned())
+    } else {
+        WorkspaceAddress::Regular(
+            name.parse().map_err(|e| {
+                HyprError::Internal(format!("{event}: invalid workspace address: {e}"))
+            })?,
+        )
+    })
+}
+
 /// This internal function parses event strings
 pub(crate) fn event_parser(event: &str) -> crate::Result<Vec<Event>> {
     // TODO: Optimize nested looped regex capturing. Maybe pull in rayon if possible.
@@ -815,30 +827,30 @@ pub(crate) fn event_parser(event: &str) -> crate::Result<Vec<Event>> {
         Ok(Either::Left((event_type, args))) => match event_type {
             ParsedEventType::WorkspaceChangedV2 => {
                 Ok(Event::WorkspaceChanged(WorkspaceEventData {
-                    id: parse_int!(get![ref args;0], event: "WorkspaceChangedV2"),
+                    id: parse_workspace_address(get![ref args;0], "WorkspaceChangedV2")?,
                     name: parse_string_as_work(get![args;1]),
                 }))
             }
             ParsedEventType::WorkspaceDeletedV2 => {
                 Ok(Event::WorkspaceDeleted(WorkspaceEventData {
-                    id: parse_int!(get![ref args;0], event: "WorkspaceDeletedV2"),
+                    id: parse_workspace_address(get![ref args;0], "WorkspaceDeletedV2")?,
                     name: parse_string_as_work(get![args;1]),
                 }))
             }
             ParsedEventType::WorkspaceAddedV2 => Ok(Event::WorkspaceAdded(WorkspaceEventData {
-                id: parse_int!(get![ref args;0], event: "WorkspaceAddedV2"),
+                id: parse_workspace_address(get![ref args;0], "WorkspaceAddedV2")?,
                 name: parse_string_as_work(get![args;1]),
             })),
             ParsedEventType::WorkspaceMovedV2 => {
                 Ok(Event::WorkspaceMoved(WorkspaceMovedEventData {
-                    id: parse_int!(get![ref args;0], event: "WorkspaceMovedV2"),
+                    id: parse_workspace_address(get![ref args;0], "WorkspaceMovedV2")?,
                     name: parse_string_as_work(get![args;1]),
                     monitor: get![args;2],
                 }))
             }
             ParsedEventType::WorkspaceRename => {
                 Ok(Event::WorkspaceRenamed(NonSpecialWorkspaceEventData {
-                    id: parse_int!(get![args;0], event: "WorkspaceRenamed"),
+                    id: parse_workspace_address(&get![args;0], "WorkspaceRenamed")?,
                     name: get![args;1],
                 }))
             }
@@ -848,7 +860,10 @@ pub(crate) fn event_parser(event: &str) -> crate::Result<Vec<Event>> {
                     workspace_name: if get![args;1] == "?" {
                         None
                     } else {
-                        Some(parse_string_as_work(get![args;1]))
+                        Some(parse_workspace_address(
+                            &get![args;1],
+                            "ActiveMonitorChanged",
+                        )?)
                     },
                 }))
             }
@@ -883,14 +898,14 @@ pub(crate) fn event_parser(event: &str) -> crate::Result<Vec<Event>> {
             })),
             ParsedEventType::WindowOpened => Ok(Event::WindowOpened(WindowOpenEvent {
                 window_address: Address::new(get![ref args;0]),
-                workspace_name: get![args;1],
+                workspace_name: parse_workspace_address(&get![args;1], "WindowOpened")?,
                 window_class: get![args;2],
                 window_title: get![args;3],
             })),
             ParsedEventType::WindowClosed => Ok(Event::WindowClosed(Address::new(get![args;0]))),
             ParsedEventType::WindowMovedV2 => Ok(Event::WindowMoved(WindowMoveEvent {
                 window_address: Address::fmt_new(get![ref args;0]),
-                workspace_id: parse_int!(get![ref args;1], event: "WindowMoved"),
+                workspace_id: parse_workspace_address(get![ref args;1], "WindowMoved")?,
                 workspace_name: parse_string_as_work(get![args;2]),
             })),
             ParsedEventType::ActiveSpecial => {
@@ -901,7 +916,7 @@ pub(crate) fn event_parser(event: &str) -> crate::Result<Vec<Event>> {
                 } else {
                     Ok(Event::ChangedSpecial(ChangedSpecialEventData {
                         monitor_name,
-                        workspace_name,
+                        workspace_name: parse_workspace_address(&workspace_name, "ActiveSpecial")?,
                     }))
                 }
             }
